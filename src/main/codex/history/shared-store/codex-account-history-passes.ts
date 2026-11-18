@@ -2,6 +2,8 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { basename, dirname, join } from 'node:path'
 import { withSpan } from '../../../observability/tracer'
 import { normalizeRuntimePathForComparison } from '../../../../shared/file-access/cross-platform-path'
+import { createHash } from 'node:crypto'
+import { stat } from 'node:fs/promises'
 import {
   getOrcaUserDataPath,
   getSystemCodexHomePath
@@ -20,8 +22,14 @@ const BUSY_RETRY_MS = 5 * 60_000
 // Retries start outside any pass's trace, so each is its own trace instead of nesting forever.
 const inRootContext = AsyncLocalStorage.snapshot()
 
-const INDEX_PENDING_DIR = (): string =>
-  join(getOrcaUserDataPath(), 'codex-account-history', 'index-pending')
+// Markers name rollouts of one store, so each store has its own; ~/.codex keeps earlier builds'.
+const indexPendingDir = (store: string): string => {
+  const root = join(getOrcaUserDataPath(), 'codex-account-history')
+  return normalizeRuntimePathForComparison(store) ===
+    normalizeRuntimePathForComparison(getSystemCodexHomePath())
+    ? join(root, 'index-pending')
+    : join(root, `index-pending-${createHash('sha256').update(store).digest('hex').slice(0, 16)}`)
+}
 
 /**
  * Host account history passes, one at a time in request order (homes merging into one store at
@@ -33,11 +41,16 @@ export class CodexAccountHistoryPasses {
    * Whether a busy home should still be shared, asked when its retry's pass starts: the setting
    * and the account may both have changed since it was found busy, or while the retry was queued.
    */
-  constructor(private readonly isStillShared: (accountHome: string) => boolean) {}
+  constructor(
+    private readonly isStillShared: (accountHome: string) => boolean,
+    /** The Codex history folder every home links into, read at each pass. */
+    private readonly storeHome: () => string
+  ) {}
 
   private readonly latest = new Map<string, QueuedPass>()
   private tail: Promise<void> = Promise.resolve()
-  private readonly settledThisRun = new Map<string, boolean>()
+  // A home settled in a mode into a store this run skips later passes for the same both.
+  private readonly settledThisRun = new Map<string, { shared: boolean; store: string }>()
   private readonly busyRetries = new Map<string, ReturnType<typeof setTimeout>>()
   // Retries whose pass is queued but not started: a launch doesn't wait behind other homes for one.
   private readonly queuedRetries = new Set<string>()
@@ -78,14 +91,12 @@ export class CodexAccountHistoryPasses {
       if (options.stillWanted && !options.stillWanted()) {
         return
       }
-      if (this.settledThisRun.get(key) === shared) {
+      const settled = this.settledThisRun.get(key)
+      if (settled?.shared === shared && settled.store === this.storeHome()) {
         // Moves are done; only index work a stopped or failed heal left behind is retried.
-        if (hasIncompleteHostCodexIndexHeal(INDEX_PENDING_DIR())) {
-          requestHostCodexIndexHeal(
-            INDEX_PENDING_DIR(),
-            getSystemCodexHomePath(),
-            this.passProgress
-          )
+        const store = this.storeHome()
+        if (hasIncompleteHostCodexIndexHeal(indexPendingDir(store))) {
+          requestHostCodexIndexHeal(indexPendingDir(store), store, this.passProgress)
         }
         return
       }
@@ -97,7 +108,8 @@ export class CodexAccountHistoryPasses {
         this.activePasses -= 1
       }
       // Index once no pass is moving files.
-      requestHostCodexIndexHeal(INDEX_PENDING_DIR(), getSystemCodexHomePath(), this.passProgress)
+      const store = this.storeHome()
+      requestHostCodexIndexHeal(indexPendingDir(store), store, this.passProgress)
       this.checkOwed()
     })
     this.tail = pass.catch(() => {})
@@ -120,14 +132,23 @@ export class CodexAccountHistoryPasses {
   }
 
   private async passOutcome(key: string, accountHome: string, shared: boolean): Promise<string> {
-    const storeHome = getSystemCodexHomePath()
+    const storeHome = this.storeHome()
+    if (
+      normalizeRuntimePathForComparison(storeHome) !==
+        normalizeRuntimePathForComparison(getSystemCodexHomePath()) &&
+      !(await stat(storeHome).catch(() => null))?.isDirectory()
+    ) {
+      // A configured folder that isn't there (a typo, an unmounted drive) is never created.
+      console.warn('[codex-account-history] Codex history folder is missing:', storeHome)
+      return 'failed'
+    }
     const onWarning = (error: unknown): void => {
       console.warn('[codex-account-history] Account history was not fully shared:', error)
     }
     try {
       if (!shared) {
         if (await unshareCodexAccountHistory({ accountHome, storeHome, onWarning })) {
-          this.settledThisRun.set(key, false)
+          this.settledThisRun.set(key, { shared: false, store: storeHome })
           return 'unshared'
         }
         return 'incomplete'
@@ -137,12 +158,12 @@ export class CodexAccountHistoryPasses {
         storeHome,
         // A user's own CODEX_SQLITE_HOME already points every home's databases at the store.
         sqliteHome: process.env.CODEX_SQLITE_HOME?.trim() ? null : storeHome,
-        indexPendingDir: INDEX_PENDING_DIR(),
+        indexPendingDir: indexPendingDir(storeHome),
         platform: process.platform,
         onWarning
       })
       if (result === 'shared') {
-        this.settledThisRun.set(key, true)
+        this.settledThisRun.set(key, { shared: true, store: storeHome })
       }
       if (result === 'shared' || result === 'incomplete') {
         this.owedChecks.set(key, { accountHome })
@@ -200,7 +221,7 @@ export class CodexAccountHistoryPasses {
     this.checking = true
     void checkCodexHistoryLeftBehind({
       accountHome: request.accountHome,
-      storeHome: getSystemCodexHomePath(),
+      storeHome: this.storeHome(),
       shouldStop: () => this.activePasses > 0 || isCodexAccountHistoryWorkStopping()
     })
       .then((finished) => {

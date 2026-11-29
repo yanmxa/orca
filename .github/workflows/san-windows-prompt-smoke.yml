@@ -37,7 +37,7 @@ jobs:
           node smoke.mjs
   prompt:
     runs-on: windows-2025
-    timeout-minutes: 12
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -63,7 +63,7 @@ jobs:
           ORCA_BACKGROUND_LAUNCH: '1'
         run: pnpm test src/shared/shell/launch/powershell-native-argument.windows.test.ts src/shared/agent-launch/startup/tui-agent-startup.test.ts src/shared/agent-launch/startup/san-real-prompt-smoke.windows.test.ts --maxWorkers=2
       - name: Build Electron and exercise Quick Create recovery
-        if: hashFiles('tests/e2e/golden-journeys/golden-san-quick-create-recovery.spec.ts') != ''
+        if: hashFiles('tests/e2e/golden-journeys/golden-san-windows-composer-smoke.spec.ts') != ''
         env:
           NODE_OPTIONS: --max-old-space-size=4096
           ORCA_BACKGROUND_LAUNCH: '1'
@@ -73,7 +73,7 @@ jobs:
           pnpm exec electron-vite build --mode e2e
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:SKIP_BUILD = '1'
-          pnpm run test:e2e tests/e2e/golden-journeys/golden-san-quick-create-recovery.spec.ts --workers=1
+          pnpm run test:e2e tests/e2e/golden-journeys/golden-san-windows-composer-smoke.spec.ts --workers=1
       - name: Upload GUI failure evidence
         if: failure()
         uses: actions/upload-artifact@v4

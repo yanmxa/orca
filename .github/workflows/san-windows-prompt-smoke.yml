@@ -46,7 +46,19 @@ jobs:
       - uses: pnpm/action-setup@v4
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Check native PowerShell startup argv and cmd recovery
+      - name: Install the official San v1.25.6 release for the real CLI smoke
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'san_windows_amd64.zip'
+          Invoke-WebRequest https://github.com/genai-io/san/releases/download/v1.25.6/san_windows_amd64.zip -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne '1128a6622f3c16fc38995a3640dfd7b47e9c14e4fb88f2b03e7654ef858f77a6') { throw 'San release checksum mismatch' }
+          $root = Join-Path $env:RUNNER_TEMP 'san-v1.25.6'
+          Expand-Archive $archive $root
+          $san = Get-ChildItem $root -File -Recurse -Filter san.exe | Select-Object -First 1
+          if (-not $san) { throw 'Missing san.exe' }
+          & $san.FullName version
+          "ORCA_SMOKE_SAN_EXE=$($san.FullName)" >> $env:GITHUB_ENV
+      - name: Check native PowerShell startup argv and cmd refusal
         env:
           ORCA_BACKGROUND_LAUNCH: '1'
-        run: pnpm test src/shared/shell/launch/powershell-native-argument.windows.test.ts src/shared/agent-launch/startup/tui-agent-startup.test.ts --maxWorkers=2
+        run: pnpm test src/shared/shell/launch/powershell-native-argument.windows.test.ts src/shared/agent-launch/startup/tui-agent-startup.test.ts src/shared/agent-launch/startup/san-real-prompt-smoke.windows.test.ts --maxWorkers=2

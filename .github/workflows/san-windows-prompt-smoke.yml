@@ -1,0 +1,22 @@
+name: San Windows prompt smoke
+on:
+  push:
+    branches: [ci/san-windows-smoke-44038]
+permissions:
+  contents: read
+jobs:
+  prompt:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Check native PowerShell startup argv and cmd recovery
+        env:
+          ORCA_BACKGROUND_LAUNCH: '1'
+        run: pnpm test src/shared/shell/launch/powershell-native-argument.windows.test.ts src/shared/agent-launch/startup/tui-agent-startup.test.ts --maxWorkers=2

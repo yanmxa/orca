@@ -108,7 +108,7 @@ export function buildAgentStartupPlan(args: {
   }
 
   const quotedPrompt =
-    agent === 'san' && shell === 'powershell' && /[\r\n]/.test(trimmedPrompt)
+    agent === 'san' && shell === 'powershell'
       ? quotePowerShellNativeStartupPrompt(trimmedPrompt)
       : quoteStartupArg(trimmedPrompt, shell)
 

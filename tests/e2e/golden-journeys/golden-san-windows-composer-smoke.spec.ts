@@ -126,8 +126,11 @@ test.describe('Windows San composer recovery', () => {
       const create = dialog.getByRole('button', { name: 'Create worktree', exact: true })
       await expect(picker).toHaveAccessibleName(/Codex/i)
       await picker.click()
-      await orcaPage.getByPlaceholder(/Search agents/i).fill('San')
-      await orcaPage.getByRole('option', { name: 'San', exact: true }).click()
+      await orcaPage.getByRole('tab', { name: 'San', exact: true }).click()
+      const openTerminal = orcaPage.getByRole('button', { name: 'Open as terminal' })
+      if (await openTerminal.isVisible()) {
+        await openTerminal.click()
+      }
       await expect(picker).toHaveAccessibleName(/\bSan\b/i)
       if ((await advanced.getAttribute('aria-expanded')) === 'false') {
         await advanced.click()

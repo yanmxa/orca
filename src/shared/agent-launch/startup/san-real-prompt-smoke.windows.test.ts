@@ -56,12 +56,16 @@ it.skipIf(process.platform !== 'win32' || !process.env.ORCA_SMOKE_SAN_EXE)(
       term.onData((data) => { transcript = (transcript + data).slice(-6000) })
       const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`No San prompt received: ${transcript}`)), 25_000) })
       expect(await Promise.race([promptReceived, timeout])).toBe(prompt)
+      console.log('Official San v1.25.6 received the exact multiline startup prompt')
     } finally {
       if (timer) { clearTimeout(timer) }
       term?.kill()
       server.closeAllConnections()
       await new Promise<void>((resolve) => server.close(() => resolve()))
-      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 })
+      // ConPTY can retain the cwd briefly after shutdown; runner temp is disposable.
+      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 }).catch((error) => {
+        if (error?.code !== 'EBUSY') { throw error }
+      })
     }
   },
   35_000

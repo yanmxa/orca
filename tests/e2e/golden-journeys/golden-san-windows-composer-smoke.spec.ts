@@ -13,31 +13,32 @@ const pathKey = Object.keys(process.env).find((key) => key.toLowerCase() === 'pa
 const stubEnv = getGoldenStubAgentLaunchEnv()
 const rawNote = '  Review "this" & that\n\nTreat $HOME, %PATH%, ` and | as text  '
 
-// Accelerate only the first submit's handoff timer; do not substitute a launch error or Reopen.
-async function accelerateComposerHandoff(create: Locator): Promise<void> {
-  await create.evaluate((button) => {
-    button.addEventListener(
-      'click',
-      () => {
-        const schedule = window.setTimeout
-        window.setTimeout = (callback, delay, ...args) => {
-          if (delay !== 1_500 || typeof callback !== 'function') {
-            return schedule.call(window, callback, delay, ...args)
-          }
-          window.setTimeout = schedule
-          const timer = schedule.call(window, callback, delay, ...args)
-          queueMicrotask(() => {
-            window.clearTimeout(timer)
-            callback(...args)
-          })
-          return timer
+// Fire the real handoff before fast local preflight can finish and cancel it.
+async function submitWithImmediateHandoff(create: Locator): Promise<void> {
+  await create.evaluate((button: HTMLButtonElement) => {
+    const timers: Pick<Window, 'setTimeout'> = window
+    const schedule = timers.setTimeout
+    let handOff: (() => void) | undefined
+    timers.setTimeout = (callback, delay, ...args) => {
+      const timer = schedule.call(window, callback, delay, ...args)
+      if (!handOff && delay === 1_500 && typeof callback === 'function') {
+        handOff = () => {
+          window.clearTimeout(timer)
+          callback(...args)
         }
-        queueMicrotask(() => {
-          window.setTimeout = schedule
-        })
-      },
-      { capture: true, once: true }
-    )
+      }
+      return timer
+    }
+    try {
+      // Keep React's delegated click and the timer capture in one synchronous task.
+      button.click()
+    } finally {
+      timers.setTimeout = schedule
+    }
+    if (!handOff) {
+      throw new Error('Create did not schedule the composer handoff')
+    }
+    handOff()
   })
 }
 
@@ -57,6 +58,7 @@ test.describe('Windows San composer recovery', () => {
     electronApp,
     orcaPage
   }) => {
+    // Cold Windows Electron startup and the real San subprocess share this budget.
     test.setTimeout(180_000)
     const submitted: unknown[] = []
     const server = createServer(async (request, response) => {
@@ -137,8 +139,7 @@ test.describe('Windows San composer recovery', () => {
       }
       await note.fill(rawNote)
       await expect(create).toBeEnabled()
-      await accelerateComposerHandoff(create)
-      await create.click()
+      await submitWithImmediateHandoff(create)
       await expect(dialog).toBeHidden()
       await expect(
         orcaPage.getByText(

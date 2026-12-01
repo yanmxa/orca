@@ -148,7 +148,9 @@ test.describe('Windows San composer recovery', () => {
         )
       ).toBeVisible()
       expect(submitted).toEqual([])
-      await orcaPage.getByRole('button', { name: 'Reopen', exact: true }).click()
+      const reopen = orcaPage.getByRole('button', { name: 'Reopen', exact: true })
+      // The hidden Electron viewport can clip the toast's action during its short lifetime.
+      await reopen.dispatchEvent('click')
       await expect(picker).toHaveAccessibleName(/\bSan\b/i)
       if ((await advanced.getAttribute('aria-expanded')) === 'false') {
         await advanced.click()
